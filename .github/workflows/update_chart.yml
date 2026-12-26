@@ -1,0 +1,73 @@
+name: Append Finished Week to Chart
+
+on:
+  workflow_dispatch:
+    inputs:
+      week_jodis:
+        description: '6 Jodis (Mon to Sat, e.g. 00,58,50,58,73,12)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  append_week:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install openpyxl
+
+      - name: Append Row to Excel Chart
+        run: |
+          python -c "
+          import openpyxl, glob
+
+          target = glob.glob('*Kalyan*.xlsx')[0]
+          wb = openpyxl.load_workbook(target)
+          ws = wb['Sheet2'] if 'Sheet2' in wb.sheetnames else wb.active
+
+          raw_input = '${{ github.event.inputs.week_jodis }}'
+          jodis = [x.strip().zfill(2) for x in raw_input.split(',') if x.strip()]
+          if not jodis:
+              raise SystemExit('No valid jodis provided.')
+
+          # Find the real last data row by scanning upwards across all rows in Columns D-I
+          last_data_row = 1
+          for r in range(ws.max_row, 0, -1):
+              row_vals = [str(ws.cell(row=r, column=c).value or '').strip() for c in range(4, 10)]
+              if any(v and v != 'None' for v in row_vals):
+                  last_data_row = r
+                  break
+
+          target_row = last_data_row + 1
+
+          # Columns D=4..I=9, preserving formatting from last_data_row
+          for i, jodi in enumerate(jodis):
+              src_cell = ws.cell(row=last_data_row, column=4 + i)
+              dst_cell = ws.cell(row=target_row, column=4 + i, value=jodi)
+              if src_cell.has_style:
+                  dst_cell.font = src_cell.font.copy()
+                  dst_cell.fill = src_cell.fill.copy()
+                  dst_cell.border = src_cell.border.copy()
+                  dst_cell.alignment = src_cell.alignment.copy()
+                  dst_cell.number_format = src_cell.number_format
+
+          wb.save(target)
+          print(f'Successfully placed {jodis} at row {target_row}, Columns D-I')
+          "
+
+      - name: Commit and Push Updated Chart
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "*Kalyan*.xlsx"
+          git commit -m "chore: append week ${{ github.event.inputs.week_jodis }} to row"
+          git push origin main

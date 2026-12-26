@@ -1,0 +1,83 @@
+name: Daily YouTube Stream (RAJPUT)
+
+on:
+  workflow_dispatch:
+    inputs:
+      stream_mode:
+        description: 'Streaming Mode (timed / continuous)'
+        required: true
+        default: 'timed'
+      duration_minutes:
+        description: 'Custom stream duration in minutes (used when stream_mode is timed)'
+        required: false
+        default: '43'
+
+concurrency:
+  group: stream-rajput-active
+  cancel-in-progress: true
+
+jobs:
+  stream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      actions: write
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install System FFmpeg
+        run: sudo apt-get update -y && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Download Latest Master Video from Release
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          gh release download latest -p "kalyan_master_video.mp4" --output stream_video.mp4 --clobber
+
+      - name: Verify Video
+        run: |
+          ls -lh stream_video.mp4
+          ffprobe -v error -show_entries format=duration -show_entries stream=codec_name,width,height,r_frame_rate,bit_rate -of default=noprint_wrappers=1 stream_video.mp4
+
+      - name: Stream to YouTube RTMP
+        env:
+          STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
+          STREAM_MODE: ${{ github.event.inputs.stream_mode }}
+          DURATION_MINS: ${{ github.event.inputs.duration_minutes }}
+        run: |
+          if [ -z "$STREAM_KEY" ]; then
+            echo "::error::Stream key secret is not set!"
+            exit 1
+          fi
+
+          if [ "$STREAM_MODE" = "continuous" ]; then
+            DURATION=20700
+            echo "Mode: CONTINUOUS (Relay chunk: ${DURATION}s / ~345 mins)..."
+          else
+            RAW_MINS="${DURATION_MINS:-43}"
+            if ! [[ "$RAW_MINS" =~ ^[0-9]+$ ]] || [ "$RAW_MINS" -le 0 ]; then
+              echo "::error::Invalid duration_minutes: '${RAW_MINS}'"
+              exit 1
+            fi
+            DURATION=$((RAW_MINS * 60))
+            echo "Mode: TIMED (${DURATION}s / ${RAW_MINS} mins)..."
+          fi
+
+          ffmpeg -re -stream_loop -1 -fflags +genpts -i stream_video.mp4 \
+            -t "$DURATION" \
+            -c:v copy \
+            -c:a aac -b:a 320k -ar 48000 \
+            -flvflags no_duration_filesize \
+            -f flv \
+            "rtmp://a.rtmp.youtube.com/live2/$STREAM_KEY"
+
+      - name: Trigger Next Relay Runner (Continuous Mode Only)
+        if: success() && github.event.inputs.stream_mode == 'continuous'
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          echo "Relaying next runner to maintain continuous uptime..."
+          gh workflow run stream_rajput.yml --repo kirdishman-lab/KOKStream -f stream_mode=continuous

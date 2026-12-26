@@ -1,0 +1,150 @@
+name: Render and Release Rajput Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      action_mode:
+        description: 'Action execution mode'
+        required: true
+        default: 'Full Render & Stream'
+        type: choice
+        options:
+          - 'Full Render & Stream'
+          - 'Dry Run (Inspect Patterns Only)'
+      current_week:
+        description: 'Current week jodis (leave empty for Monday)'
+        required: false
+        default: ''
+      tricks:
+        description: 'Match IDs for Tricks (e.g. 0,1,2 or single 0)'
+        required: false
+        default: '0'
+      quality:
+        description: 'Render quality'
+        required: true
+        default: 'LOW'
+        type: choice
+        options:
+          - LOW
+          - 1080P
+          - 4K
+      audio_mode:
+        description: 'Audio Mode (voiceover or music)'
+        required: true
+        default: 'voiceover'
+        type: choice
+        options:
+          - voiceover
+          - music
+      pace:
+        description: 'Pace multiplier (used for video speed/length, e.g. 0.7 fast, 1.0 normal, 1.8 slow)'
+        required: true
+        default: '1.0'
+      num_weeks:
+        description: 'Number of recent weeks'
+        required: false
+        default: '6'
+      product_title:
+        description: 'Affiliate Product Title (leave empty to skip promo)'
+        required: false
+        default: ''
+      product_image_url:
+        description: 'Product Image Direct URL (PNG/JPG, leave empty to use local product.png)'
+        required: false
+        default: ''
+      product_voiceover:
+        description: 'Custom Hindi Pitch for Product'
+        required: false
+        default: ''
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Install System Dependencies & Fonts
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg libpango1.0-dev libcairo2-dev pkg-config fonts-noto-core fonts-indic curl
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Fetch Rajput Code & Assets from Private Core
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          SLUG="${{ secrets.CORE_REPO_SLUG }}"
+          if [ -z "$SLUG" ]; then SLUG="kirdishman-lab/KOKStream"; fi
+          echo "Cloning core scripts and assets from $SLUG..."
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${SLUG}.git" temp_core
+          
+          cp temp_core/rajput_render.py ./ || true
+          cp temp_core/*Kalyan*.xlsx ./ || true
+          cp temp_core/bg_music*.mp3 ./ || true
+          cp temp_core/sfx_draw*.mp3 ./ || true
+          cp temp_core/audio_cta*.mp3 ./ || true
+          cp "temp_core/membership amit gupta.mp3" ./ || true
+          cp temp_core/product.png ./ || true
+          rm -rf temp_core
+
+      - name: Download Product Image if URL Provided
+        run: |
+          IMG_URL="${{ github.event.inputs.product_image_url }}"
+          if [ -n "$IMG_URL" ]; then
+            echo "Downloading product image from $IMG_URL..."
+            curl -L -s "$IMG_URL" -o product.png
+          fi
+
+      - name: Install Python Dependencies
+        run: |
+          pip install --upgrade pip
+          pip install --upgrade pandas openpyxl numpy requests manim edge-tts gTTS
+
+      - name: Run Rajput Video Engine
+        run: |
+          CURRENT_WEEK_ARG="${{ github.event.inputs.current_week }}"
+          
+          if [ "${{ github.event.inputs.action_mode }}" = "Dry Run (Inspect Patterns Only)" ]; then
+            echo "Running Dry-Run to inspect pattern matches..."
+            python rajput_render.py \
+              --current-week "$CURRENT_WEEK_ARG" \
+              --num-weeks "${{ github.event.inputs.num_weeks }}" \
+              --dry-run
+          else
+            echo "Running Full Video Generation..."
+            python rajput_render.py \
+              --current-week "$CURRENT_WEEK_ARG" \
+              --tricks "${{ github.event.inputs.tricks }}" \
+              --quality "${{ github.event.inputs.quality }}" \
+              --pace "${{ github.event.inputs.pace }}" \
+              --audio-mode "${{ github.event.inputs.audio_mode }}" \
+              --num-weeks "${{ github.event.inputs.num_weeks }}" \
+              --product-title "${{ github.event.inputs.product_title }}" \
+              --product-voice "${{ github.event.inputs.product_voiceover }}"
+          fi
+
+      - name: Publish Video to Private Repo Releases
+        if: github.event.inputs.action_mode != 'Dry Run (Inspect Patterns Only)'
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          SLUG="${{ secrets.CORE_REPO_SLUG }}"
+          if [ -z "$SLUG" ]; then SLUG="kirdishman-lab/KOKStream"; fi
+
+          OUTPUT_FILE="output/kalyan_master_video.mp4"
+          OUTPUT_FILE_1080P="output/kalyan_master_video_1080p.mp4"
+          if [ -f "$OUTPUT_FILE" ] && [ -f "$OUTPUT_FILE_1080P" ]; then
+            if ! gh release view latest --repo "$SLUG" >/dev/null 2>&1; then
+              gh release create latest --repo "$SLUG" --title "Latest Kalyan Render" --notes "Automated video release"
+            fi
+            gh release upload latest "$OUTPUT_FILE" "$OUTPUT_FILE_1080P" --repo "$SLUG" --clobber
+          else
+            echo "::error::Master video or 1080p MP4 file not found!"
+            exit 1
+          fi
+
