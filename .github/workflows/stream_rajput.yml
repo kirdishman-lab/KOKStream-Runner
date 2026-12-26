@@ -1,4 +1,4 @@
-name: Daily YouTube Stream (RAJPUT)
+﻿name: Daily YouTube Stream (RAJPUT)
 
 on:
   workflow_dispatch:
@@ -31,11 +31,20 @@ jobs:
       - name: Install System FFmpeg
         run: sudo apt-get update -y && sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: Download Latest Master Video from Release
+      - name: Download Latest 6000kbps Stream Video from Release
         env:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          CORE_REPO_SLUG: ${{ secrets.CORE_REPO_SLUG }}
         run: |
-          gh release download latest -p "kalyan_master_video.mp4" --output stream_video.mp4 --clobber
+          SLUG="${CORE_REPO_SLUG:-kirdishman-lab/KOKStream}"
+          if gh release download latest --repo "$SLUG" -p "kalyan_stream_1080p_6000k.mp4" --output stream_video.mp4 --clobber; then
+            echo "Using 6000kbps CBR stream asset."
+          elif gh release download latest --repo "$SLUG" -p "kalyan_master_video_1080p.mp4" --output stream_video.mp4 --clobber; then
+            echo "Fallback: using 1080p master asset."
+          else
+            echo "Fallback: using base master asset."
+            gh release download latest --repo "$SLUG" -p "kalyan_master_video.mp4" --output stream_video.mp4 --clobber
+          fi
 
       - name: Verify Video
         run: |
@@ -69,7 +78,7 @@ jobs:
           ffmpeg -re -stream_loop -1 -fflags +genpts -i stream_video.mp4 \
             -t "$DURATION" \
             -c:v copy \
-            -c:a aac -b:a 320k -ar 48000 \
+            -c:a aac -b:a 160k -ar 44100 -ac 2 \
             -flvflags no_duration_filesize \
             -f flv \
             "rtmp://a.rtmp.youtube.com/live2/$STREAM_KEY"
@@ -80,4 +89,4 @@ jobs:
           GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
         run: |
           echo "Relaying next runner to maintain continuous uptime..."
-          gh workflow run stream_rajput.yml --repo kirdishman-lab/KOKStream -f stream_mode=continuous
+          gh workflow run stream_rajput.yml --repo kirdishman-lab/KOKStream-Runner -f stream_mode=continuous
