@@ -1,0 +1,45 @@
+﻿name: Prep 6000kbps Stream Asset
+
+on:
+  workflow_run:
+    workflows: ["Render and Release Rajput Video"]
+    types:
+      - completed
+  workflow_dispatch:
+
+jobs:
+  encode-stream-copy:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download 1080p Master from Private Release
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          SLUG="${{ secrets.CORE_REPO_SLUG }}"
+          if [ -z "$SLUG" ]; then SLUG="kirdishman-lab/KOKStream"; fi
+          mkdir -p work
+          gh release download latest --repo "$SLUG" \
+            --pattern "kalyan_master_video_1080p.mp4" \
+            --dir work --clobber
+
+      - name: Encode 6000kbps CBR Stream Version
+        run: |
+          ffmpeg -y -i work/kalyan_master_video_1080p.mp4 \
+            -vf "fps=60,format=yuv420p" \
+            -c:v libx264 -preset veryfast -profile:v high \
+            -b:v 6000k -minrate 6000k -maxrate 6000k -bufsize 6000k \
+            -x264-params "nal-hrd=cbr" \
+            -g 120 -keyint_min 120 -sc_threshold 0 \
+            -c:a aac -b:a 160k -ar 44100 -ac 2 \
+            -movflags +faststart \
+            work/kalyan_stream_1080p_6000k.mp4
+
+      - name: Upload Stream Asset Without Deleting Other Files
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          SLUG="${{ secrets.CORE_REPO_SLUG }}"
+          if [ -z "$SLUG" ]; then SLUG="kirdishman-lab/KOKStream"; fi
+          gh release upload latest work/kalyan_stream_1080p_6000k.mp4 \
+            --repo "$SLUG" --clobber
