@@ -1,4 +1,4 @@
-name: Render and Release Rajput Video
+﻿name: Render and Release Rajput Video
 
 on:
   workflow_dispatch:
@@ -13,6 +13,14 @@ on:
           - 'Dry Run (Inspect Patterns Only)'
       current_week:
         description: 'Current week jodis (leave empty for Monday)'
+        required: false
+        default: ''
+      running_week_passed:
+        description: 'Passed jodis from running/current week (e.g. 45, 82)'
+        required: false
+        default: ''
+      prev_week_passed:
+        description: 'Passed jodis from previous week (e.g. 19, 67)'
         required: false
         default: ''
       tricks:
@@ -82,7 +90,7 @@ jobs:
           if [ -z "$SLUG" ]; then SLUG="kirdishman-lab/KOKStream"; fi
           echo "Cloning core scripts and assets from $SLUG..."
           git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${SLUG}.git" temp_core
-          
+
           cp temp_core/rajput_render.py ./ || true
           cp temp_core/*Kalyan*.xlsx ./ || true
           cp temp_core/bg_music*.mp3 ./ || true
@@ -108,7 +116,7 @@ jobs:
       - name: Run Rajput Video Engine
         run: |
           CURRENT_WEEK_ARG="${{ github.event.inputs.current_week }}"
-          
+
           if [ "${{ github.event.inputs.action_mode }}" = "Dry Run (Inspect Patterns Only)" ]; then
             echo "Running Dry-Run to inspect pattern matches..."
             python rajput_render.py \
@@ -119,6 +127,8 @@ jobs:
             echo "Running Full Video Generation..."
             python rajput_render.py \
               --current-week "$CURRENT_WEEK_ARG" \
+              --running-week-passed "${{ github.event.inputs.running_week_passed }}" \
+              --prev-week-passed "${{ github.event.inputs.prev_week_passed }}" \
               --tricks "${{ github.event.inputs.tricks }}" \
               --quality "${{ github.event.inputs.quality }}" \
               --pace "${{ github.event.inputs.pace }}" \
@@ -147,4 +157,3 @@ jobs:
             echo "::error::Master video or 1080p MP4 file not found!"
             exit 1
           fi
-
