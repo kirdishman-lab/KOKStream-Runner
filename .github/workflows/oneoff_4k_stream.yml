@@ -1,0 +1,112 @@
+﻿name: One-Off 4K Stream (Other Channel)
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_source:
+        description: '4K video source'
+        required: true
+        default: 'release_master'
+        type: choice
+        options:
+          - release_master
+          - custom_url
+      custom_video_url:
+        description: 'Direct URL to 4K MP4 (only if video_source is custom_url)'
+        required: false
+        default: ''
+      stream_key:
+        description: 'Other channel YouTube Stream Key (leave empty to use secret OTHER_CHANNEL_STREAM_KEY)'
+        required: false
+        default: ''
+      target_bitrate_kbps:
+        description: '4K CBR bitrate in kbps (24000 recommended for 2160p60, 18000 for 2160p30)'
+        required: true
+        default: '24000'
+      loop_video:
+        description: 'Loop video until duration expires, or play once?'
+        required: true
+        default: 'once'
+        type: choice
+        options:
+          - once
+          - loop
+      duration_minutes:
+        description: 'Max duration in minutes (used when loop_video is loop)'
+        required: false
+        default: '60'
+
+jobs:
+  stream_4k:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Install FFmpeg & Curl
+        run: sudo apt-get update -y && sudo apt-get install -y --no-install-recommends ffmpeg curl
+
+      - name: Fetch 4K Source Video
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          CORE_REPO_SLUG: ${{ secrets.CORE_REPO_SLUG }}
+          VIDEO_SOURCE: ${{ github.event.inputs.video_source }}
+          CUSTOM_URL: ${{ github.event.inputs.custom_video_url }}
+        run: |
+          SLUG="${CORE_REPO_SLUG:-kirdishman-lab/KOKStream}"
+          if [ "$VIDEO_SOURCE" = "custom_url" ]; then
+            if [ -z "$CUSTOM_URL" ]; then
+              echo "::error::custom_video_url is required when video_source=custom_url"
+              exit 1
+            fi
+            curl -L --fail "$CUSTOM_URL" -o raw_4k.mp4
+          else
+            gh release download latest --repo "$SLUG" -p "kalyan_master_video.mp4" --output raw_4k.mp4 --clobber
+          fi
+
+      - name: Pre-Encode to High-Bitrate 4K CBR for YouTube
+        env:
+          BITRATE: ${{ github.event.inputs.target_bitrate_kbps }}
+        run: |
+          BR="${BITRATE:-24000}"
+          BUF=$((BR * 2))
+          echo "Encoding 4K CBR at ${BR}k (bufsize ${BUF}k)..."
+          ffmpeg -y -i raw_4k.mp4 \
+            -vf "scale=3840:2160:flags=lanczos,fps=60,format=yuv420p" \
+            -c:v libx264 -preset veryfast -threads 4 -profile:v high -level 5.2 \
+            -b:v "${BR}k" -maxrate "${BR}k" -bufsize "${BUF}k" \
+            -x264-params "nal-hrd=cbr" \
+            -g 120 -keyint_min 120 -sc_threshold 0 \
+            -c:a aac -b:a 192k -ar 44100 -ac 2 \
+            -movflags +faststart \
+            stream_4k_cbr.mp4
+
+          ls -lh stream_4k_cbr.mp4
+          ffprobe -v error -show_entries format=duration,bit_rate -show_entries stream=codec_name,width,height,r_frame_rate,bit_rate -of default=noprint_wrappers=1 stream_4k_cbr.mp4
+
+      - name: Push 4K Stream to YouTube RTMP
+        env:
+          INPUT_KEY: ${{ github.event.inputs.stream_key }}
+          SECRET_KEY: ${{ secrets.OTHER_CHANNEL_STREAM_KEY }}
+          LOOP_MODE: ${{ github.event.inputs.loop_video }}
+          DURATION_MINS: ${{ github.event.inputs.duration_minutes }}
+        run: |
+          KEY="${INPUT_KEY:-$SECRET_KEY}"
+          if [ -z "$KEY" ]; then
+            echo "::error::Provide stream_key in workflow inputs or set OTHER_CHANNEL_STREAM_KEY secret."
+            exit 1
+          fi
+
+          DURATION=$(( ${DURATION_MINS:-60} * 60 ))
+          LOOP_ARGS=()
+          DURATION_ARGS=()
+          if [ "$LOOP_MODE" = "loop" ]; then
+            LOOP_ARGS=(-stream_loop -1)
+            DURATION_ARGS=(-t "$DURATION")
+          fi
+
+          ffmpeg -re "${LOOP_ARGS[@]}" -fflags +genpts -i stream_4k_cbr.mp4 \
+            "${DURATION_ARGS[@]}" \
+            -c:v copy \
+            -c:a copy \
+            -flvflags no_duration_filesize \
+            -f flv \
+            "rtmp://a.rtmp.youtube.com/live2/$KEY"
