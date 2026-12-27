@@ -119,13 +119,13 @@ jobs:
 
           if [ "${{ github.event.inputs.action_mode }}" = "Dry Run (Inspect Patterns Only)" ]; then
             echo "Running Dry-Run to inspect pattern matches..."
-            python rajput_render.py \
+            python -u rajput_render.py \
               --current-week "$CURRENT_WEEK_ARG" \
               --num-weeks "${{ github.event.inputs.num_weeks }}" \
               --dry-run
           else
             echo "Running Full Video Generation..."
-            python rajput_render.py \
+            python -u rajput_render.py \
               --current-week "$CURRENT_WEEK_ARG" \
               --running-week-passed "${{ github.event.inputs.running_week_passed }}" \
               --prev-week-passed "${{ github.event.inputs.prev_week_passed }}" \
@@ -157,3 +157,4 @@ jobs:
             echo "::error::Master video or 1080p MP4 file not found!"
             exit 1
           fi
+
