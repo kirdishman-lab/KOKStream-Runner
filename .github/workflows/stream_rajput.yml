@@ -4,11 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       stream_mode:
-        description: 'Streaming Mode (timed / continuous)'
+        description: 'Streaming Mode'
         required: true
-        default: 'timed'
+        default: 'continuous'
+        type: choice
+        options:
+          - continuous
+          - timed
       duration_minutes:
-        description: 'Custom stream duration in minutes (used when stream_mode is timed)'
+        description: 'Custom stream duration in minutes (only when stream_mode is timed)'
         required: false
         default: '43'
 
@@ -62,7 +66,8 @@ jobs:
             exit 1
           fi
 
-          if [ "$STREAM_MODE" = "continuous" ]; then
+          MODE=$(echo "$STREAM_MODE" | tr '[:upper:]' '[:lower:]' | xargs)
+          if [ "$MODE" = "continuous" ]; then
             DURATION=20700
             echo "Mode: CONTINUOUS (Relay chunk: ${DURATION}s / ~345 mins)..."
           else
